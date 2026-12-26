@@ -1,0 +1,9 @@
+# Allowlist for the Secret Leak Check. One entry per line:
+#   path/glob                 allow every rule in matching paths
+#   path/to/file.py:42        allow one line
+#   rule-id path/glob         allow one rule in matching paths
+#
+# This repository's own tests assemble fake credentials at runtime, so
+# nothing here needs allowlisting today. The entry below only guards
+# future fixtures; keep it narrow and documented.
+sensitive-file tests/**
