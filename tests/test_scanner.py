@@ -31,6 +31,25 @@ FAKE_PASSWORD = "Tr0ub4dor" + "&3-correct-horse"
 FAKE_SEED = " ".join(
     "abandon ability able about above absent absorb abstract absurd "
     "abuse access accident".split())
+FAKE_OPENAI = "sk-" + "proj-" + "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6dE9f"
+FAKE_ANTHROPIC = "sk-" + "ant-api03-" + "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0z"
+FAKE_HF = "hf" + "_" + "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC"
+FAKE_GROQ = "gsk" + "_" + "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6dE9fG2hJ5k"
+FAKE_NPM = "npm" + "_" + "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6"
+FAKE_PYPI = "pypi" + "-" + "AgEIcHlwaS5vcmc" + \
+    "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6dE9f"
+FAKE_DOCKER = "dckr" + "_pat_" + "aB3dF6hJ9kL2mN5pQ8rS1tU4v"
+FAKE_SENDGRID = "SG" + "." + "aB3dF6hJ9kL2mN5pQ8rS1t" + "." + \
+    "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6dE9fG2h"
+FAKE_MAILGUN = "key" + "-" + "0123456789abcdef" * 2
+FAKE_TWILIO = "SK" + "0123456789abcdef" * 2
+FAKE_SHOPIFY = "shp" + "at_" + "0123456789abcdef" * 2
+FAKE_LINEAR = "lin" + "_api_" + "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6dE9f"
+FAKE_AGE = "AGE" + "-SECRET-KEY-1" + "Q" * 58
+FAKE_GCP_ID = "0123456789abcdef" * 2 + "01234567"
+FAKE_AZURE_KEY = "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0zA3bC6dE9fG2hJ5kL8mN1pQ4rS7tU0vW=="
+FAKE_DB_PASSWORD = "S3cure" + "-Db-Pass-42"
+FAKE_BEARER = "aB3dF6hJ9kL2mN5pQ8rS1tU4vW7xY0z"
 
 
 def run_scanner(cwd, *args):
@@ -98,6 +117,71 @@ class ScannerTest(unittest.TestCase):
                       FAKE_PASSWORD, FAKE_SEED):
             self.assertNotIn(value, out)
 
+    def test_provider_rules_catch_without_printing_values(self):
+        values = [
+            FAKE_OPENAI, FAKE_ANTHROPIC, FAKE_HF, FAKE_GROQ, FAKE_NPM,
+            FAKE_PYPI, FAKE_DOCKER, FAKE_SENDGRID, FAKE_MAILGUN,
+            FAKE_TWILIO, FAKE_SHOPIFY, FAKE_LINEAR, FAKE_AGE,
+        ]
+        lines = ['value_%d = "%s"' % (i, v) for i, v in enumerate(values)]
+        lines.append('{"private_key_id": "%s"}' % FAKE_GCP_ID)
+        lines.append('conn = "DefaultEndpointsProtocol=https;'
+                     'AccountName=demo;AccountKey=%s"' % FAKE_AZURE_KEY)
+        lines.append('db = "postgres://app:%s@db.internal:5432/app"'
+                     % FAKE_DB_PASSWORD)
+        lines.append('header = "Authorization: Bearer %s"' % FAKE_BEARER)
+        self.write("providers.py", "\n".join(lines) + "\n")
+        self.commit_all("oops")
+        code, out = run_scanner(self.repo, "--base", "HEAD~1", "--json")
+        self.assertEqual(code, 1, out)
+        rules = {f["rule"] for f in json.loads(out)["findings"]}
+        self.assertEqual(rules, {
+            "openai-api-key", "anthropic-api-key", "huggingface-token",
+            "groq-api-key", "npm-token", "pypi-token",
+            "docker-hub-token", "sendgrid-api-key", "mailgun-api-key",
+            "twilio-api-key", "shopify-token", "linear-api-key",
+            "age-secret-key", "gcp-service-account-key",
+            "azure-connection-string", "database-url", "bearer-token",
+        })
+        for value in values + [FAKE_GCP_ID, FAKE_AZURE_KEY,
+                               FAKE_DB_PASSWORD, FAKE_BEARER]:
+            self.assertNotIn(value, out)
+
+    def test_provider_placeholders_pass(self):
+        self.write("docs.md", "\n".join([
+            'export OPENAI_API_KEY="sk-proj-your-key-here"',
+            'export ANTHROPIC_API_KEY="sk-ant-api03-xxxx"',
+            "//registry.npmjs.org/:_authToken=npm_xxxxxxxxxxxxxxxxxxxx",
+            'header = "Authorization: Bearer <your-token>"',
+            'header = "Authorization: Bearer YOUR_ACCESS_TOKEN_HERE"',
+            'db = "postgres://user:password@localhost:5432/dbname"',
+            'db = "postgres://{user}:{password}@example.com/db"',
+            'conn = "AccountKey=your-account-key-here"',
+            'password_change_template = "admin/password_change.html"',
+            'usable_password_field_name = "password1"',
+            'SECRET_KEY_INSECURE_PREFIX = "django-insecure-"',
+            "",
+        ]))
+        self.commit_all()
+        code, out = run_scanner(self.repo, "--base", "HEAD~1")
+        self.assertEqual(code, 0, out)
+
+    def test_sensitive_config_files_fail(self):
+        # A bare .npmrc is fine; one carrying a token is not.
+        self.write(".npmrc", "registry=https://registry.npmjs.org/\n")
+        self.commit_all()
+        code, out = run_scanner(self.repo, "--base", "HEAD~1")
+        self.assertEqual(code, 0, out)
+        self.write(".npmrc", "//registry.npmjs.org/:_authToken=%s\n"
+                   % FAKE_NPM)
+        self.write("service-account-prod.json", "{}\n")
+        self.commit_all()
+        code, out = run_scanner(self.repo, "--base", "HEAD~1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("npm access token", out)
+        self.assertIn("service-account-prod.json", out)
+        self.assertNotIn(FAKE_NPM, out)
+
     def test_placeholders_and_env_lookups_pass(self):
         self.write("settings.py", "\n".join([
             'api_key = "your-api-key-here"',
@@ -114,6 +198,12 @@ class ScannerTest(unittest.TestCase):
         self.write("notes.md",
                    "the quick brown fox jumps over the lazy dog near "
                    "the river bank today\n")
+        self.write("months.py",
+                   'MONTHS = "jan feb mar apr may jun jul aug sep oct '
+                   'nov dec"\n')
+        self.write("catatan.md",
+                   '"pada basis data telah dibuat dan dapat digunakan '
+                   'oleh semua pengguna aplikasi"\n')
         self.commit_all()
         code, out = run_scanner(self.repo, "--base", "HEAD~1")
         self.assertEqual(code, 0, out)

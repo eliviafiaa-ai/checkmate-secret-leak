@@ -57,18 +57,49 @@ Exit code `0` means clean, `1` means a possible secret was found,
 | Discord bot token | three dot-separated segments |
 | Stripe secret key | `sk_live_…` |
 | Google API key | `AIza…` |
+| OpenAI API key | `sk-proj-…` |
+| Anthropic API key | `sk-ant-api03-…` |
+| Hugging Face token | `hf_…` |
+| Groq API key | `gsk_…` |
+| npm access token | `npm_…`, or `_authToken=` in `.npmrc` |
+| PyPI API token | `pypi-…` |
+| Docker Hub token | `dckr_pat_…` |
+| SendGrid API key | `SG.…` |
+| Mailgun API key | `key-…` |
+| Twilio API key SID | `SK` followed by 32 hex characters |
+| Shopify access token | `shpat_…` |
+| Linear API key | `lin_api_…` |
+| age secret key | `AGE-SECRET-KEY-1…` |
+| GCP service account key | a `private_key_id` in key JSON |
+| Azure connection string | `AccountKey=…` |
+| Database URL | `postgres://user:password@host` and friends |
+| Bearer token | `Authorization: Bearer …` |
 | Private key | a PEM `PRIVATE KEY` header |
 | JWT | three `eyJ…` segments |
 | URL password | `scheme://user:password@host` |
 | Hard-coded secret | `api_key = "…"` with a high-entropy value |
 | Wallet seed phrase | 12–24 mnemonic words, labelled or quoted |
-| Sensitive file | committing `.env`, `id_rsa`, `*.pem`, `*.key`, … |
+| Sensitive file | committing `.env`, `id_rsa`, `*.pem`, `*.key`, a service-account JSON, … |
 
 Placeholders (`your-api-key-here`, `changeme`, `${{ secrets.… }}`,
-environment lookups) and ordinary prose do not trigger it. The seed
-phrase rule requires an explicit label (`mnemonic`, `seed phrase`, …)
-or a quoted run of exactly 12/15/18/21/24 distinct short words with no
-common stopwords, so documentation text stays quiet.
+`postgres://user:password@localhost/…`, template URLs such as
+`{user}:{password}@host`, environment lookups) and ordinary prose do
+not trigger it. Variable names that merely mention a secret
+(`password_change_template`, `api_key_env_name`, `SECRET_KEY_PREFIX`)
+are not treated as hard-coded secrets. The seed phrase rule requires
+an explicit label (`mnemonic`, `seed phrase`, …) or a quoted run of
+exactly 12/15/18/21/24 distinct words averaging at least four letters
+with no common English or Indonesian stopwords, so documentation text
+and month abbreviations stay quiet.
+
+False-positive check, scanning every tracked file (`--all`) of four
+popular public repositories: Express 0 findings; Flask 7, Requests
+11, and Django 11 — all of them documentation examples, test
+fixtures, or test certificates of the kind the allowlist exists for,
+and none from the provider rules above. A full scan of Django's
+5,729 tracked files takes a few seconds; a pull request diff is
+effectively instant, because a single literal-hint gate regex skips
+almost every line before any rule runs.
 
 Example output (values are never shown):
 

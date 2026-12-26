@@ -34,38 +34,143 @@ import subprocess
 import sys
 
 # ---------------------------------------------------------------------------
-# Detection rules. Each rule is (rule id, human label, compiled pattern).
-# Patterns are written so this file does not match its own rules.
+# Detection rules. Each rule is (rule id, human label, compiled pattern,
+# hint substrings, case-insensitive hint substrings). A rule's regex only
+# runs when one of its hints appears in the line, which keeps scanning a
+# large repository fast. Patterns are written so this file does not
+# match its own rules.
 # ---------------------------------------------------------------------------
 
 _PEM = "-" * 5 + "BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY" + "-" * 5
 
 RULES = [
     ("aws-access-key-id", "AWS access key ID",
-     re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b")),
+     re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"),
+     ("AKIA", "ASIA", "ABIA", "ACCA"), ()),
     ("github-token", "GitHub token",
      re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"
-                r"|\bgithub_pat_[A-Za-z0-9_]{22,}\b")),
+                r"|\bgithub_pat_[A-Za-z0-9_]{22,}\b"),
+     ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), ()),
     ("gitlab-token", "GitLab personal access token",
-     re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}\b")),
+     re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}\b"),
+     ("glpat-",), ()),
     ("slack-token", "Slack token",
-     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+     ("xox",), ()),
     ("discord-token", "Discord bot token",
      re.compile(r"\b[MN][A-Za-z0-9_-]{23,}\.[A-Za-z0-9_-]{6}\."
                 r"[A-Za-z0-9_-]{27,}\b"
-                r"|\bmfa\.[A-Za-z0-9_-]{84,}\b")),
+                r"|\bmfa\.[A-Za-z0-9_-]{84,}\b"),
+     (".",), ()),
     ("stripe-secret-key", "Stripe secret key",
-     re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b")),
+     re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b"),
+     ("k_live_", "k_test_"), ()),
     ("google-api-key", "Google API key",
-     re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
+     re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
+     ("AIza",), ()),
+    ("openai-api-key", "OpenAI API key",
+     re.compile(r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}\b"
+                r"|\bsk-[A-Za-z0-9]{48}\b"),
+     ("sk-",), ()),
+    ("anthropic-api-key", "Anthropic API key",
+     re.compile(r"\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_\-]{20,}\b"),
+     ("sk-ant-",), ()),
+    ("huggingface-token", "Hugging Face token",
+     re.compile(r"\bhf_[A-Za-z0-9]{34,}\b"),
+     ("hf_",), ()),
+    ("groq-api-key", "Groq API key",
+     re.compile(r"\bgsk_[A-Za-z0-9]{40,}\b"),
+     ("gsk_",), ()),
+    ("npm-token", "npm access token",
+     re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
+     ("npm_",), ()),
+    ("pypi-token", "PyPI API token",
+     re.compile(r"\bpypi-[A-Za-z0-9_\-]{50,}\b"),
+     ("pypi-",), ()),
+    ("docker-hub-token", "Docker Hub access token",
+     re.compile(r"\bdckr_pat_[A-Za-z0-9_\-]{20,}\b"),
+     ("dckr_pat_",), ()),
+    ("sendgrid-api-key", "SendGrid API key",
+     re.compile(r"\bSG\.[A-Za-z0-9_\-]{20,24}\.[A-Za-z0-9_\-]{40,50}\b"),
+     ("SG.",), ()),
+    ("mailgun-api-key", "Mailgun API key",
+     re.compile(r"\bkey-[0-9a-f]{32}\b"
+                r"|\b[0-9a-f]{32}-[0-9a-f]{8}-[0-9a-f]{8}\b"),
+     ("key-", "-"), ()),
+    ("twilio-api-key", "Twilio API key SID",
+     re.compile(r"\bSK[0-9a-f]{32}\b"),
+     ("SK",), ()),
+    ("shopify-token", "Shopify access token",
+     re.compile(r"\bshp(?:at|pa|ss|ca)_[0-9a-f]{32}\b"),
+     ("shp",), ()),
+    ("linear-api-key", "Linear API key",
+     re.compile(r"\blin_api_[A-Za-z0-9]{40,}\b"),
+     ("lin_api_",), ()),
+    ("age-secret-key", "age secret key",
+     re.compile(r"\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b"),
+     ("AGE-SECRET-KEY-",), ()),
+    ("gcp-service-account-key", "Google Cloud service account key",
+     re.compile(r"\"private_key_id\"\s*:\s*\"([0-9a-f]{40})\""),
+     ("private_key_id",), ()),
+    ("azure-connection-string", "Azure connection string",
+     re.compile(r"(?i)\bAccountKey\s*=\s*([A-Za-z0-9+/=]{40,})"),
+     (), ("AccountKey",)),
+    ("database-url", "Database connection string with password",
+     re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|"
+                r"redis|rediss|amqp|mssql|sqlserver|cockroachdb)://"
+                r"[^/\s:@]+:([^/\s:@]{3,})@"),
+     ("://",), ()),
+    ("bearer-token", "Bearer token",
+     re.compile(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{24,})"),
+     (), ("Bearer",)),
+    ("registry-auth-token", "Package registry auth token",
+     re.compile(r"_authToken\s*=\s*([^\s\"']{8,})"),
+     ("_authToken",), ()),
     ("private-key", "Private key (PEM)",
-     re.compile(_PEM)),
+     re.compile(_PEM),
+     ("PRIVATE KEY",), ()),
     ("jwt", "JSON Web Token (JWT)",
      re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\."
-                r"[A-Za-z0-9_-]{10,}\b")),
+                r"[A-Za-z0-9_-]{10,}\b"),
+     ("eyJ",), ()),
     ("url-password", "Password embedded in a URL",
-     re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:([^/\s:@]{3,})@")),
+     re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:([^/\s:@]{3,})@"),
+     ("://",), ()),
 ]
+
+# Rules whose captured value must also look like a real credential
+# (placeholder and entropy filtering) before it is reported.
+VALUE_FILTERED = {"url-password", "database-url", "bearer-token",
+                  "azure-connection-string", "registry-auth-token"}
+
+
+def _build_hint_regex():
+    """One literal-alternation regex used as a gate for the rule set.
+
+    Almost every line contains none of the hint substrings, so it
+    costs one fast regex search instead of running every rule. A line
+    that passes the gate runs all rules; that is rare. The two rules
+    without a distinctive substring (Discord, Mailgun's hex format)
+    have cheap patterns and run on every line instead.
+    """
+    literals = set()
+    for _rule, _label, _pattern, hints, ci_hints in RULES:
+        literals.update(hints)
+        for hint in ci_hints:
+            literals.update((hint, hint.lower(), hint.upper()))
+    literals.discard(".")
+    literals.discard("-")
+    return re.compile("|".join(re.escape(lit) for lit in literals))
+
+
+HINT_RE = _build_hint_regex()
+ALWAYS_RULES = [entry for entry in RULES
+                if entry[0] in ("discord-token", "mailgun-api-key")]
+GENERIC_HINT_RE = re.compile(
+    r"secret|SECRET|Secret|password|PASSWORD|Password|token|TOKEN|"
+    r"Token|api|API|Api|private|PRIVATE|Private|passwd|pwd")
+SEED_HINT_RE = re.compile(
+    r"mnemonic|seed|recovery|secret phrase", re.IGNORECASE)
 
 # Generic credential assignment, e.g. some_name = "value" where the name
 # says it holds a secret. The value is checked for placeholders and
@@ -80,6 +185,9 @@ SENSITIVE_FILES = [
     (re.compile(r"(^|/)\.env(\..+)?$"), "Environment file (.env)"),
     (re.compile(r"(^|/)id_(rsa|dsa|ecdsa|ed25519)$"), "SSH private key file"),
     (re.compile(r"\.(pem|key|p12|pfx|keystore)$"), "Key/certificate file"),
+    (re.compile(r"(^|/)(service[-_]?account|gcp[-_]?key|"
+                r"firebase[-_]?adminsdk)[^/]*\.json$"),
+     "Cloud service account key file"),
 ]
 SENSITIVE_FILE_OK = re.compile(
     r"(\.example|\.sample|\.template|\.dist)$|(^|/)\.env\.example$")
@@ -87,8 +195,18 @@ SENSITIVE_FILE_OK = re.compile(
 PLACEHOLDER = re.compile(
     r"(?i)(example|sample|placeholder|changeme|change-me|your[-_]|"
     r"insert[-_]|replace[-_]|dummy|fake|test[-_]?key|xxxx+|\*\*\*+|"
-    r"<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|process\.env|os\.environ|"
-    r"getenv|redacted|not[-_ ]?a[-_ ]?real|todo|none|null|undefined)")
+    r"<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\{[A-Za-z_][A-Za-z0-9_]*\}|"
+    r"process\.env|os\.environ|getenv|redacted|not[-_ ]?a[-_ ]?real|"
+    r"todo|none|null|undefined)"
+    r"|^(?i:password|passwd|pass|secret|token|admin|root|user|username|"
+    r"dbname|database|letmein)\d*$")
+
+# Variable names that mention a secret but hold something else: a
+# template path, a form field name, an environment variable name, a
+# prefix constant. Assignments to these are not hard-coded secrets.
+GENERIC_NAME_OK = re.compile(
+    r"(?i)(template|field|_name|_url|_path|_file|_label|_prefix|"
+    r"_suffix|_header|_cookie|_env|_var|_setting)")
 
 SEED_LABEL = re.compile(
     r"(?i)\b(mnemonic|seed[\s_-]?phrase|recovery[\s_-]?phrase|"
@@ -99,6 +217,11 @@ STOPWORDS = {
     "your", "you", "are", "not", "but", "all", "can", "had", "her",
     "was", "one", "our", "out", "has", "been", "were", "they", "them",
     "then", "than", "into", "over", "also", "more", "when", "what",
+    # Indonesian prose is common in this project's home region and
+    # shares almost no stopwords with English.
+    "yang", "dan", "dari", "untuk", "dengan", "pada", "adalah", "ini",
+    "itu", "tidak", "akan", "telah", "dapat", "dalam", "atau", "juga",
+    "ada", "oleh", "sebagai", "karena", "sudah", "harus", "lebih",
 }
 SEED_COUNTS = {12, 15, 18, 21, 24}
 
@@ -144,6 +267,10 @@ def find_seed_phrase(line):
     for match in SEED_WORDS.finditer(line):
         words = match.group(0).split(" ")
         if len(words) not in SEED_COUNTS:
+            continue
+        # Mnemonic words average about five letters; a run of month
+        # abbreviations or similar three-letter codes is not a phrase.
+        if sum(len(w) for w in words) < 4 * len(words):
             continue
         if len(set(words)) < len(words) - 1:
             continue
@@ -194,7 +321,8 @@ class Allowlist:
 def scan_line(path, lineno, line, allowlist, findings):
     if len(line) > MAX_LINE_CHARS:
         line = line[:MAX_LINE_CHARS]
-    inline = INLINE_ALLOW.search(line)
+    inline = INLINE_ALLOW.search(line) if "checkmate:allow" in line \
+        else None
     inline_rule = inline.group(1) if inline else None
 
     def report(rule, label, value):
@@ -209,26 +337,47 @@ def scan_line(path, lineno, line, allowlist, findings):
             "fingerprint": fingerprint,
         })
 
+    if HINT_RE.search(line):
+        rules_to_run = RULES
+    elif len(line) >= 41 and "-" in line:
+        rules_to_run = ALWAYS_RULES
+    else:
+        rules_to_run = ALWAYS_RULES[:1]  # Discord only; too short
+        # for a Mailgun hex key.
+
     matched_spans = []
-    for rule, label, pattern in RULES:
+    for rule, label, pattern, _hints, _ci_hints in rules_to_run:
         for match in pattern.finditer(line):
+            if any(s < match.end() and match.start() < e
+                   for s, e in matched_spans):
+                continue  # already reported by a more specific rule
             value = match.group(1) if match.groups() else match.group(0)
-            if rule == "url-password" and not looks_like_real_value(value):
+            if rule in VALUE_FILTERED and \
+                    not looks_like_real_value(value):
                 continue
             if PLACEHOLDER.search(match.group(0)):
                 continue
             matched_spans.append(match.span())
             report(rule, label, value)
 
-    for match in GENERIC.finditer(line):
-        value = match.group(2)
-        if any(s <= match.start(2) < e for s, e in matched_spans):
-            continue  # already reported by a specific rule
-        if looks_like_real_value(value):
-            report("generic-secret", "Hard-coded secret assignment", value)
+    if ("=" in line or ":" in line) and GENERIC_HINT_RE.search(line):
+        for match in GENERIC.finditer(line):
+            if GENERIC_NAME_OK.search(match.group(1)):
+                continue
+            value = match.group(2)
+            if any(s <= match.start(2) < e for s, e in matched_spans):
+                continue  # already reported by a specific rule
+            if looks_like_real_value(value):
+                report("generic-secret", "Hard-coded secret assignment",
+                       value)
 
-    if find_seed_phrase(line):
-        report("seed-phrase", "Wallet seed phrase", line.strip())
+    # A seed phrase needs at least eleven spaces and either a label
+    # or quotes; skip the word-run scan for every other line.
+    if line.count(" ") >= 11 and \
+            ('"' in line or "'" in line or "`" in line or
+             SEED_HINT_RE.search(line)):
+        if find_seed_phrase(line):
+            report("seed-phrase", "Wallet seed phrase", line.strip())
 
 
 def scan_sensitive_filename(path, allowlist, findings):
