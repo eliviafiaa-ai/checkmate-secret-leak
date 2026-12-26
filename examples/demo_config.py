@@ -7,3 +7,5 @@ pass once the value is moved to an environment variable.
 """
 
 DEMO_API_KEY = "vR8kQ2mZx7Lp4Nd9Hs3Jw6Ty"
+
+# Re-trigger Chainguard Checks after entitlement activation.
